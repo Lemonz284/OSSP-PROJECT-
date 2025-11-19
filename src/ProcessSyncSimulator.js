@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, Pause, RotateCcw, Users, Box, Utensils } from 'lucide-react';
+import { Play, Pause, RotateCcw, Users, Box, Utensils, Shield } from 'lucide-react';
 
 const ProcessSyncSimulator = () => {
   const [activeTab, setActiveTab] = useState('producer-consumer');
@@ -30,6 +30,19 @@ const ProcessSyncSimulator = () => {
     { id: 4, state: 'thinking', leftFork: false, rightFork: false }
   ]);
   const [forks, setForks] = useState([true, true, true, true, true]);
+  
+  // Banker's Algorithm State
+  const [numResources, setNumResources] = useState(3);
+  const [numProcesses, setNumProcesses] = useState(0);
+  const [allocation, setAllocation] = useState([]);
+  const [maximum, setMaximum] = useState([]);
+  const [available, setAvailable] = useState([7, 5, 3]); // Default available resources
+  const [need, setNeed] = useState([]);
+  const [safeSequence, setSafeSequence] = useState([]);
+  const [requestProcess, setRequestProcess] = useState(0);
+  const [requestResources, setRequestResources] = useState([]);
+  const [isSafeState, setIsSafeState] = useState(true);
+  const [bankerMessage, setBankerMessage] = useState('');
   
   const animationRef = useRef(null);
 
@@ -113,6 +126,130 @@ const ProcessSyncSimulator = () => {
     }
   };
 
+  // Banker's Algorithm Logic
+  const calculateNeed = () => {
+    const newNeed = [];
+    for (let i = 0; i < maximum.length; i++) {
+      const processNeed = [];
+      for (let j = 0; j < numResources; j++) {
+        processNeed.push(maximum[i][j] - allocation[i][j]);
+      }
+      newNeed.push(processNeed);
+    }
+    setNeed(newNeed);
+    return newNeed;
+  };
+
+  const isSafeSequence = (alloc, max, avail, processes, resources) => {
+    const work = [...avail];
+    const finish = new Array(processes).fill(false);
+    const sequence = [];
+    
+    let found = true;
+    while (found && sequence.length < processes) {
+      found = false;
+      for (let i = 0; i < processes; i++) {
+        if (!finish[i]) {
+          let canAllocate = true;
+          for (let j = 0; j < resources; j++) {
+            if (max[i][j] - alloc[i][j] > work[j]) {
+              canAllocate = false;
+              break;
+            }
+          }
+          
+          if (canAllocate) {
+            for (let j = 0; j < resources; j++) {
+              work[j] += alloc[i][j];
+            }
+            finish[i] = true;
+            sequence.push(i);
+            found = true;
+          }
+        }
+      }
+    }
+    
+    return sequence.length === processes ? sequence : null;
+  };
+
+  const addProcess = (maxResources, allocatedResources) => {
+    const newMax = [...maximum, maxResources];
+    const newAlloc = [...allocation, allocatedResources];
+    
+    setMaximum(newMax);
+    setAllocation(newAlloc);
+    setNumProcesses(prev => prev + 1);
+    
+    // Calculate need and check if system is in safe state
+    const newNeed = [];
+    for (let i = 0; i < newMax.length; i++) {
+      const processNeed = [];
+      for (let j = 0; j < numResources; j++) {
+        processNeed.push(newMax[i][j] - newAlloc[i][j]);
+      }
+      newNeed.push(processNeed);
+    }
+    setNeed(newNeed);
+    
+    const sequence = isSafeSequence(newAlloc, newMax, available, newMax.length, numResources);
+    if (sequence) {
+      setSafeSequence(sequence);
+      setIsSafeState(true);
+      setBankerMessage('System is in safe state');
+    } else {
+      setIsSafeState(false);
+      setBankerMessage('System is in unsafe state');
+    }
+  };
+
+  const processRequest = (processId, request) => {
+    if (processId >= numProcesses) {
+      setBankerMessage('Invalid process ID');
+      return;
+    }
+    
+    // Check if request is valid (not exceeding need)
+    for (let i = 0; i < numResources; i++) {
+      if (request[i] > need[processId][i]) {
+        setBankerMessage(`Request exceeds need for resource ${i + 1}`);
+        return;
+      }
+    }
+    
+    // Check if resources are available
+    for (let i = 0; i < numResources; i++) {
+      if (request[i] > available[i]) {
+        setBankerMessage('Resources not available, process must wait');
+        return;
+      }
+    }
+    
+    // Try allocating resources temporarily
+    const tempAvailable = [...available];
+    const tempAllocation = allocation.map(row => [...row]);
+    const tempMaximum = maximum.map(row => [...row]);
+    
+    for (let i = 0; i < numResources; i++) {
+      tempAvailable[i] -= request[i];
+      tempAllocation[processId][i] += request[i];
+    }
+    
+    // Check if system remains safe
+    const sequence = isSafeSequence(tempAllocation, tempMaximum, tempAvailable, numProcesses, numResources);
+    
+    if (sequence) {
+      setAvailable(tempAvailable);
+      setAllocation(tempAllocation);
+      setSafeSequence(sequence);
+      setIsSafeState(true);
+      setBankerMessage('Request granted! System remains safe');
+      calculateNeed();
+    } else {
+      setBankerMessage('Request denied! Would lead to unsafe state');
+    }
+  };
+
   // Animation Loop
   useEffect(() => {
     if (isRunning) {
@@ -163,6 +300,18 @@ const ProcessSyncSimulator = () => {
       { id: 4, state: 'thinking', leftFork: false, rightFork: false }
     ]);
     setForks([true, true, true, true, true]);
+    
+    // Reset Banker's Algorithm
+    setAllocation([]);
+    setMaximum([]);
+    setNeed([]);
+    setSafeSequence([]);
+    setNumProcesses(0);
+    setAvailable([7, 5, 3]);
+    setRequestProcess(0);
+    setRequestResources([]);
+    setIsSafeState(true);
+    setBankerMessage('');
   };
 
   return (
@@ -229,6 +378,17 @@ const ProcessSyncSimulator = () => {
           >
             <Utensils size={20} />
             Dining Philosophers
+          </button>
+          <button
+            onClick={() => setActiveTab('banker-algorithm')}
+            className={`flex-1 py-3 rounded-lg font-semibold flex items-center justify-center gap-2 transition-all ${
+              activeTab === 'banker-algorithm' 
+                ? 'bg-blue-600' 
+                : 'bg-slate-700 hover:bg-slate-600'
+            }`}
+          >
+            <Shield size={20} />
+            Banker's Algorithm
           </button>
         </div>
 
@@ -521,6 +681,272 @@ while(true) {
               </div>
             </div>
           )}
+
+          {activeTab === 'banker-algorithm' && (
+            <div>
+              <h2 className="text-2xl font-bold mb-4">Banker's Algorithm</h2>
+              
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+                {/* Input Section */}
+                <div className="bg-slate-700 p-4 rounded-lg">
+                  <h3 className="font-semibold mb-4">Add New Process</h3>
+                  <div className="space-y-4">
+                    <div>
+                      <label className="block text-sm font-medium mb-2">Maximum Resources [R1, R2, R3]:</label>
+                      <input
+                        type="text"
+                        placeholder="e.g., 7,5,3"
+                        className="w-full p-2 bg-slate-600 rounded border border-slate-500 text-white"
+                        onKeyPress={(e) => {
+                          if (e.key === 'Enter') {
+                            const maxRes = e.target.value.split(',').map(x => parseInt(x.trim()));
+                            const allocRes = document.querySelector('input[placeholder="e.g., 0,1,0"]').value.split(',').map(x => parseInt(x.trim()));
+                            if (maxRes.length === numResources && allocRes.length === numResources && 
+                                !maxRes.some(isNaN) && !allocRes.some(isNaN)) {
+                              addProcess(maxRes, allocRes);
+                              e.target.value = '';
+                              document.querySelector('input[placeholder="e.g., 0,1,0"]').value = '';
+                            }
+                          }
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium mb-2">Allocated Resources [R1, R2, R3]:</label>
+                      <input
+                        type="text"
+                        placeholder="e.g., 0,1,0"
+                        className="w-full p-2 bg-slate-600 rounded border border-slate-500 text-white"
+                      />
+                    </div>
+                    <button
+                      onClick={() => {
+                        const maxInput = document.querySelector('input[placeholder="e.g., 7,5,3"]');
+                        const allocInput = document.querySelector('input[placeholder="e.g., 0,1,0"]');
+                        const maxRes = maxInput.value.split(',').map(x => parseInt(x.trim()));
+                        const allocRes = allocInput.value.split(',').map(x => parseInt(x.trim()));
+                        if (maxRes.length === numResources && allocRes.length === numResources && 
+                            !maxRes.some(isNaN) && !allocRes.some(isNaN)) {
+                          addProcess(maxRes, allocRes);
+                          maxInput.value = '';
+                          allocInput.value = '';
+                        }
+                      }}
+                      className="w-full px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg font-semibold transition-all"
+                    >
+                      Add Process
+                    </button>
+                  </div>
+                </div>
+
+                {/* Status Section */}
+                <div className="bg-slate-700 p-4 rounded-lg">
+                  <h3 className="font-semibold mb-4">System Status</h3>
+                  <div className="space-y-3">
+                    <div className="flex justify-between">
+                      <span>Available Resources:</span>
+                      <span className="font-bold text-blue-400">[{available.join(', ')}]</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Number of Processes:</span>
+                      <span className="font-bold text-green-400">{numProcesses}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Safe State:</span>
+                      <span className={`font-bold ${isSafeState ? 'text-green-400' : 'text-red-400'}`}>
+                        {isSafeState ? 'YES' : 'NO'}
+                      </span>
+                    </div>
+                    {safeSequence.length > 0 && (
+                      <div>
+                        <span>Safe Sequence:</span>
+                        <div className="mt-1 font-bold text-purple-400">
+                          P{safeSequence.join(' → P')}
+                        </div>
+                      </div>
+                    )}
+                    {bankerMessage && (
+                      <div className="mt-2 p-2 bg-slate-600 rounded text-sm">
+                        {bankerMessage}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Process Tables */}
+              {numProcesses > 0 && (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
+                  <div className="bg-slate-700 p-4 rounded-lg">
+                    <h4 className="font-semibold mb-3 text-center">Allocation Matrix</h4>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr>
+                            <th className="p-1 border border-slate-600">Process</th>
+                            <th className="p-1 border border-slate-600">R1</th>
+                            <th className="p-1 border border-slate-600">R2</th>
+                            <th className="p-1 border border-slate-600">R3</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {allocation.map((alloc, i) => (
+                            <tr key={i}>
+                              <td className="p-1 border border-slate-600 text-center font-bold">P{i}</td>
+                              {alloc.map((val, j) => (
+                                <td key={j} className="p-1 border border-slate-600 text-center">{val}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-700 p-4 rounded-lg">
+                    <h4 className="font-semibold mb-3 text-center">Max Matrix</h4>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr>
+                            <th className="p-1 border border-slate-600">Process</th>
+                            <th className="p-1 border border-slate-600">R1</th>
+                            <th className="p-1 border border-slate-600">R2</th>
+                            <th className="p-1 border border-slate-600">R3</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {maximum.map((max, i) => (
+                            <tr key={i}>
+                              <td className="p-1 border border-slate-600 text-center font-bold">P{i}</td>
+                              {max.map((val, j) => (
+                                <td key={j} className="p-1 border border-slate-600 text-center">{val}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-700 p-4 rounded-lg">
+                    <h4 className="font-semibold mb-3 text-center">Need Matrix</h4>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr>
+                            <th className="p-1 border border-slate-600">Process</th>
+                            <th className="p-1 border border-slate-600">R1</th>
+                            <th className="p-1 border border-slate-600">R2</th>
+                            <th className="p-1 border border-slate-600">R3</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {need.map((needRow, i) => (
+                            <tr key={i}>
+                              <td className="p-1 border border-slate-600 text-center font-bold">P{i}</td>
+                              {needRow.map((val, j) => (
+                                <td key={j} className="p-1 border border-slate-600 text-center">{val}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Request Section */}
+              {numProcesses > 0 && (
+                <div className="bg-slate-700 p-4 rounded-lg">
+                  <h4 className="font-semibold mb-3">Process Resource Request</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium mb-2">Process ID:</label>
+                      <select
+                        value={requestProcess}
+                        onChange={(e) => setRequestProcess(parseInt(e.target.value))}
+                        className="w-full p-2 bg-slate-600 rounded border border-slate-500 text-white"
+                      >
+                        {Array.from({ length: numProcesses }, (_, i) => (
+                          <option key={i} value={i}>Process {i}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium mb-2">Request [R1, R2, R3]:</label>
+                      <input
+                        type="text"
+                        placeholder="e.g., 1,0,2"
+                        className="w-full p-2 bg-slate-600 rounded border border-slate-500 text-white"
+                        value={requestResources.join(',')}
+                        onChange={(e) => setRequestResources(e.target.value.split(',').map(x => parseInt(x.trim()) || 0))}
+                      />
+                    </div>
+                    <div className="flex items-end">
+                      <button
+                        onClick={() => processRequest(requestProcess, requestResources)}
+                        className="w-full px-4 py-2 bg-green-600 hover:bg-green-700 rounded-lg font-semibold transition-all"
+                      >
+                        Request Resources
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Algorithm Code */}
+              <div className="bg-slate-700 p-4 rounded-lg mt-6">
+                <h4 className="font-semibold mb-3">Banker's Algorithm Code</h4>
+                <pre className="bg-slate-800 p-4 rounded-lg text-xs overflow-x-auto">
+                  <code className="text-gray-300">{`// Banker's Algorithm Implementation
+bool isSafe(int processes[], int available[], int max[][R], int allot[][R]) {
+    int need[P][R];
+    
+    // Calculate need matrix
+    for (int i = 0; i < P; i++)
+        for (int j = 0; j < R; j++)
+            need[i][j] = max[i][j] - allot[i][j];
+    
+    bool finish[P] = {0};
+    int safeSeq[P];
+    int work[R];
+    
+    for (int i = 0; i < R; i++)
+        work[i] = available[i];
+    
+    int count = 0;
+    while (count < P) {
+        bool found = false;
+        for (int p = 0; p < P; p++) {
+            if (finish[p] == 0) {
+                int j;
+                for (j = 0; j < R; j++)
+                    if (need[p][j] > work[j])
+                        break;
+                
+                if (j == R) {
+                    for (int k = 0; k < R; k++)
+                        work[k] += allot[p][k];
+                    
+                    safeSeq[count++] = p;
+                    finish[p] = 1;
+                    found = true;
+                }
+            }
+        }
+        if (found == false) {
+            return false; // System is not in safe state
+        }
+    }
+    return true; // System is in safe state
+}`}
+                  </code>
+                </pre>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Detailed Explanation */}
@@ -612,6 +1038,39 @@ while(true) {
                   <li><strong>Resource Ordering:</strong> Always acquire lower-numbered fork first</li>
                   <li><strong>Semaphore Limit:</strong> Allow max N-1 philosophers to eat simultaneously</li>
                   <li><strong>Timeout:</strong> Release forks if can't acquire both within time limit</li>
+                </ul>
+              </div>
+            </div>
+          )}
+          {activeTab === 'banker-algorithm' && (
+            <div className="space-y-4">
+              <div>
+                <h4 className="font-semibold text-blue-400 mb-2">Problem Description</h4>
+                <p className="text-gray-300">
+                  The Banker's Algorithm is a deadlock avoidance algorithm used in operating systems to prevent 
+                  deadlock by ensuring that the system never enters an unsafe state. It simulates the allocation 
+                  of predetermined maximum possible amounts of all resources, and then makes a "safe-state" check 
+                  to test for possible deadlock conditions for all other pending activities.
+                </p>
+              </div>
+              <div>
+                <h4 className="font-semibold text-green-400 mb-2">Key Concepts</h4>
+                <ul className="text-gray-300 list-disc list-inside space-y-1">
+                  <li><strong>Available:</strong> Vector showing the number of available resources of each type</li>
+                  <li><strong>Max:</strong> Matrix defining the maximum demand of each process</li>
+                  <li><strong>Allocation:</strong> Matrix defining the number of resources currently allocated to each process</li>
+                  <li><strong>Need:</strong> Matrix defining the remaining resource need of each process (Max - Allocation)</li>
+                  <li><strong>Safe State:</strong> A state where it's possible to allocate resources to every process in some order and avoid deadlock</li>
+                </ul>
+              </div>
+              <div>
+                <h4 className="font-semibold text-purple-400 mb-2">Safety Algorithm</h4>
+                <ul className="text-gray-300 list-disc list-inside space-y-1">
+                  <li>Initialize Work = Available and Finish[i] = false for all processes</li>
+                  <li>Find a process i such that Finish[i] = false and Need[i] ≤ Work</li>
+                  <li>If found, set Work = Work + Allocation[i] and Finish[i] = true</li>
+                  <li>Repeat until all processes are finished or no such process exists</li>
+                  <li>If all Finish[i] = true, then the state is safe</li>
                 </ul>
               </div>
             </div>
